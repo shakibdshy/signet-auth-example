@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   DropdownMenu,
@@ -10,7 +11,12 @@ import {
 } from "@signet-auth-example/ui/components/dropdown-menu";
 import { ChevronDown, LoaderCircle } from "lucide-react";
 
-import { describeSignetError, signetClient } from "@/lib/signet-client";
+import {
+  describeSignetError,
+  isStaleSession,
+  signetClient,
+  type SignetError,
+} from "@/lib/signet-client";
 import { InviteMemberDialog, NewOrganizationDialog } from "./security-dialogs";
 
 type Org = Awaited<
@@ -19,6 +25,24 @@ type Org = Awaited<
 type Member = Awaited<
   ReturnType<typeof signetClient.listOrganizationMembers>
 >["members"][number];
+
+// Signet withholds organization data from a session older than its freshness
+// window, and only a new sign-in lifts that. Say so instead of showing an
+// empty organization.
+function StaleSessionNotice() {
+  return (
+    <>
+      For your security, Signet asks for a recent sign-in before showing this.{" "}
+      <Link
+        href="/sign-in"
+        className="text-foreground transition-colors hover:underline"
+      >
+        Sign in again
+      </Link>
+      , then come back.
+    </>
+  );
+}
 
 export function OrganizationCard({
   user,
@@ -30,17 +54,26 @@ export function OrganizationCard({
   const [members, setMembers] = useState<Member[]>([]);
   const [loadingOrgs, setLoadingOrgs] = useState(true);
   const [loadingMembers, setLoadingMembers] = useState(false);
-  const [orgError, setOrgError] = useState<string | null>(null);
+  const [orgError, setOrgError] = useState<SignetError | null>(null);
+  const [membersError, setMembersError] = useState<SignetError | null>(null);
+  // Only the newest member request may write state, so a slow response for an
+  // organization the user already left cannot overwrite the current roster.
+  const membersRequest = useRef(0);
 
   const loadMembers = useCallback(async (orgId: string) => {
+    const request = ++membersRequest.current;
     setLoadingMembers(true);
+    setMembersError(null);
     try {
       const res = await signetClient.listOrganizationMembers(orgId);
-      setMembers(res.members ?? []);
-    } catch {
-      setMembers([]);
+      if (request === membersRequest.current) setMembers(res.members ?? []);
+    } catch (error) {
+      if (request === membersRequest.current) {
+        setMembers([]);
+        setMembersError(describeSignetError(error));
+      }
     } finally {
-      setLoadingMembers(false);
+      if (request === membersRequest.current) setLoadingMembers(false);
     }
   }, []);
 
@@ -76,7 +109,7 @@ export function OrganizationCard({
         setOrgs([]);
         setSelectedOrgId(null);
         setMembers([]);
-        setOrgError(describeSignetError(error).message);
+        setOrgError(describeSignetError(error));
       } finally {
         setLoadingOrgs(false);
       }
@@ -90,12 +123,16 @@ export function OrganizationCard({
 
   async function selectOrg(org: Org) {
     setSelectedOrgId(org.id);
+    // The roster is keyed by organization_id in the query, not by the
+    // active-organization cookie, so start it now: waiting for the POST below
+    // would show the previous organization's members under the new name.
+    const roster = loadMembers(org.id);
     try {
       await signetClient.setActiveOrganization({ organization_id: org.id });
     } catch {
       // Non-fatal if active-org endpoint is gated; still load members for view.
     }
-    await loadMembers(org.id);
+    await roster;
   }
 
   const selectedOrg = orgs.find((o) => o.id === selectedOrgId) ?? null;
@@ -130,7 +167,7 @@ export function OrganizationCard({
                 ))}
               </DropdownMenuContent>
             </DropdownMenu>
-          ) : (
+          ) : orgError ? null : (
             <span className="text-xs text-muted-foreground">Personal</span>
           )}
         </div>
@@ -150,9 +187,15 @@ export function OrganizationCard({
         </div>
       ) : !selectedOrg ? (
         <div className="border-t pt-4 text-xs text-muted-foreground">
-          {orgError
-            ? `Cannot list organizations: ${orgError}. Create a new organization or ensure your account has organization permissions.`
-            : "No organization yet. Create a new organization to become its owner/admin and invite members."}
+          {orgError ? (
+            isStaleSession(orgError) ? (
+              <StaleSessionNotice />
+            ) : (
+              `Cannot list organizations: ${orgError.message}. Create a new organization or ensure your account has organization permissions.`
+            )
+          ) : (
+            "No organization yet. Create a new organization to become its owner/admin and invite members."
+          )}
         </div>
       ) : (
         <>
@@ -163,7 +206,10 @@ export function OrganizationCard({
             <div className="flex flex-col">
               <span className="text-sm font-medium">{selectedOrg.name}</span>
               <span className="text-xs text-muted-foreground">
-                {members.length} {members.length === 1 ? "member" : "members"} ·{" "}
+                {/* No count while the roster is loading or unavailable. */}
+                {!loadingMembers && !membersError
+                  ? `${members.length} ${members.length === 1 ? "member" : "members"} · `
+                  : ""}
                 <span className="font-mono">{selectedOrg.id}</span>
               </span>
             </div>
@@ -182,6 +228,14 @@ export function OrganizationCard({
                   />
                   Loading members…
                 </div>
+              ) : membersError ? (
+                <p className="text-xs text-muted-foreground">
+                  {isStaleSession(membersError) ? (
+                    <StaleSessionNotice />
+                  ) : (
+                    `Cannot list members: ${membersError.message}.`
+                  )}
+                </p>
               ) : members.length === 0 ? (
                 <p className="text-xs text-muted-foreground">
                   No members found.

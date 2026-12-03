@@ -14,3 +14,12 @@ export function describeSignetError(error: unknown): SignetError {
   }
   return { message: error instanceof Error ? error.message : "Something went wrong" };
 }
+
+/**
+ * Signet answers `session_not_fresh` when a guarded endpoint (organizations,
+ * admin) is called from a session older than its freshness window. Only a new
+ * sign-in lifts it; permissions are not the problem.
+ */
+export function isStaleSession(error: SignetError): boolean {
+  return error.code === "session_not_fresh";
+}
