@@ -445,10 +445,10 @@ export function NewOrganizationDialog({
         name,
         owner_id: ownerId,
       });
-      const createdId = result.Organization?.ID;
+      const createdId = result.organization?.id;
       if (createdId) {
         await signetClient
-          .setActiveOrganization({ org_id: createdId })
+          .setActiveOrganization({ organization_id: createdId })
           .catch(() => null);
       }
       toast.success("Organization created");
@@ -520,11 +520,10 @@ export function InviteMemberDialog({
     setBusy(true);
     try {
       await signetClient.addOrganizationMember({
-        org_id: orgId,
         organization_id: orgId,
         email: email.trim(),
         role,
-      } as Parameters<typeof signetClient.addOrganizationMember>[0]);
+      });
       toast.success(`Member added to ${orgName}`);
       setEmail("");
       setOpen(false);

@@ -13,17 +13,12 @@ import { ChevronDown, LoaderCircle } from "lucide-react";
 import { describeSignetError, signetClient } from "@/lib/signet-client";
 import { InviteMemberDialog, NewOrganizationDialog } from "./security-dialogs";
 
-type Org = {
-  ID: string;
-  Name: string;
-  OwnerID: string;
-  CreatedAt: string;
-};
-
-type Member = {
-  UserID: string;
-  Role: string;
-};
+type Org = Awaited<
+  ReturnType<typeof signetClient.listOrganizations>
+>["organizations"][number];
+type Member = Awaited<
+  ReturnType<typeof signetClient.listOrganizationMembers>
+>["members"][number];
 
 export function OrganizationCard({
   user,
@@ -41,7 +36,7 @@ export function OrganizationCard({
     setLoadingMembers(true);
     try {
       const res = await signetClient.listOrganizationMembers(orgId);
-      setMembers(res.Members ?? []);
+      setMembers(res.members ?? []);
     } catch {
       setMembers([]);
     } finally {
@@ -58,15 +53,17 @@ export function OrganizationCard({
           signetClient.listOrganizations(),
           signetClient.activeOrganization().catch(() => null),
         ]);
-        const list = listRes.Organizations ?? [];
+        const list = listRes.organizations ?? [];
         setOrgs(list);
 
         const nextId =
-          (preferOrgId && list.some((o) => o.ID === preferOrgId) ? preferOrgId : null) ??
-          (activeRes?.id && list.some((o) => o.ID === activeRes.id)
+          (preferOrgId && list.some((o) => o.id === preferOrgId)
+            ? preferOrgId
+            : null) ??
+          (activeRes?.id && list.some((o) => o.id === activeRes.id)
             ? activeRes.id
             : null) ??
-          list[0]?.ID ??
+          list[0]?.id ??
           null;
 
         setSelectedOrgId(nextId);
@@ -92,16 +89,16 @@ export function OrganizationCard({
   }, [loadOrganizations]);
 
   async function selectOrg(org: Org) {
-    setSelectedOrgId(org.ID);
+    setSelectedOrgId(org.id);
     try {
-      await signetClient.setActiveOrganization({ org_id: org.ID });
+      await signetClient.setActiveOrganization({ organization_id: org.id });
     } catch {
       // Non-fatal if active-org endpoint is gated; still load members for view.
     }
-    await loadMembers(org.ID);
+    await loadMembers(org.id);
   }
 
-  const selectedOrg = orgs.find((o) => o.ID === selectedOrgId) ?? null;
+  const selectedOrg = orgs.find((o) => o.id === selectedOrgId) ?? null;
 
   return (
     <section className="flex flex-col gap-5 border bg-card p-5">
@@ -119,13 +116,16 @@ export function OrganizationCard({
                   />
                 }
               >
-                <span>{selectedOrg?.Name ?? "Select organization"}</span>
+                <span>{selectedOrg?.name ?? "Select organization"}</span>
                 <ChevronDown className="size-3.5" aria-hidden="true" />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start">
                 {orgs.map((org) => (
-                  <DropdownMenuItem key={org.ID} onClick={() => void selectOrg(org)}>
-                    {org.Name}
+                  <DropdownMenuItem
+                    key={org.id}
+                    onClick={() => void selectOrg(org)}
+                  >
+                    {org.name}
                   </DropdownMenuItem>
                 ))}
               </DropdownMenuContent>
@@ -158,35 +158,47 @@ export function OrganizationCard({
         <>
           <div className="flex items-center gap-3">
             <span className="grid size-9 shrink-0 place-items-center bg-muted font-mono text-sm font-semibold">
-              {selectedOrg.Name.slice(0, 1).toUpperCase()}
+              {selectedOrg.name.slice(0, 1).toUpperCase()}
             </span>
             <div className="flex flex-col">
-              <span className="text-sm font-medium">{selectedOrg.Name}</span>
+              <span className="text-sm font-medium">{selectedOrg.name}</span>
               <span className="text-xs text-muted-foreground">
                 {members.length} {members.length === 1 ? "member" : "members"} ·{" "}
-                <span className="font-mono">{selectedOrg.ID}</span>
+                <span className="font-mono">{selectedOrg.id}</span>
               </span>
             </div>
           </div>
 
           <div className="grid gap-6 border-t pt-4 sm:grid-cols-2">
             <div className="flex flex-col gap-3">
-              <span className="border-b pb-2 text-xs font-semibold">Members</span>
+              <span className="border-b pb-2 text-xs font-semibold">
+                Members
+              </span>
               {loadingMembers ? (
                 <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                  <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
+                  <LoaderCircle
+                    className="size-3.5 animate-spin"
+                    aria-hidden="true"
+                  />
                   Loading members…
                 </div>
               ) : members.length === 0 ? (
-                <p className="text-xs text-muted-foreground">No members found.</p>
+                <p className="text-xs text-muted-foreground">
+                  No members found.
+                </p>
               ) : (
                 <ul className="flex flex-col gap-2.5">
                   {members.map((member) => {
-                    const isSelf = member.UserID === user.id;
-                    const display = isSelf ? user.name : member.UserID;
+                    const isSelf = member.user_id === user.id;
+                    const display =
+                      member.name ||
+                      (isSelf ? user.name : member.email || member.user_id);
                     const badgeInitial = display.slice(0, 1).toUpperCase();
                     return (
-                      <li key={member.UserID} className="flex items-center gap-3">
+                      <li
+                        key={member.user_id}
+                        className="flex items-center gap-3"
+                      >
                         <span className="grid size-8 shrink-0 place-items-center rounded-full bg-muted font-mono text-xs font-semibold">
                           {badgeInitial}
                         </span>
@@ -195,7 +207,10 @@ export function OrganizationCard({
                             {display}
                             {isSelf ? " (you)" : ""}
                           </span>
-                          <span className="text-[0.7rem] text-muted-foreground">{member.Role}</span>
+                          <span className="truncate text-[0.7rem] text-muted-foreground">
+                            {member.role}
+                            {member.email ? ` · ${member.email}` : ""}
+                          </span>
                         </div>
                       </li>
                     );
@@ -205,17 +220,20 @@ export function OrganizationCard({
             </div>
 
             <div className="flex flex-col gap-3">
-              <span className="border-b pb-2 text-xs font-semibold">Invites</span>
+              <span className="border-b pb-2 text-xs font-semibold">
+                Invites
+              </span>
               <p className="text-xs text-muted-foreground">
-                Add an existing user to <span className="text-foreground">{selectedOrg.Name}</span>{" "}
-                by their email address.
+                Add an existing user to{" "}
+                <span className="text-foreground">{selectedOrg.name}</span> by
+                their email address.
               </p>
               <div className="mt-1 flex justify-end">
                 <InviteMemberDialog
-                  orgId={selectedOrg.ID}
-                  orgName={selectedOrg.Name}
+                  orgId={selectedOrg.id}
+                  orgName={selectedOrg.name}
                   onInvited={() => {
-                    void loadMembers(selectedOrg.ID);
+                    void loadMembers(selectedOrg.id);
                   }}
                 />
               </div>
