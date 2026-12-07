@@ -35,7 +35,11 @@ import {
   SessionsCard,
   type SessionRow,
 } from "@/components/account/sessions-card";
-import { describeSignetError, signetClient } from "@/lib/signet-client";
+import {
+  describeSignetError,
+  revokeThenSignOut,
+  signetClient,
+} from "@/lib/signet-client";
 
 export default function AccountPage() {
   const router = useRouter();
@@ -221,7 +225,9 @@ export default function AccountPage() {
             variant="outline"
             size="sm"
             onClick={() => {
-              void signOut().then(() => router.push("/"));
+              void revokeThenSignOut(signOut)
+                .then(() => router.push("/"))
+                .catch((error) => toast.error(describeSignetError(error).message));
             }}
           >
             <LogOut className="size-3.5" aria-hidden="true" />
