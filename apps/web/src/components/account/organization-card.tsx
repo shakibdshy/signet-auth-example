@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import {
   DropdownMenu,
@@ -17,6 +17,7 @@ import {
   signetClient,
   type SignetError,
 } from "@/lib/signet-client";
+import { createRosterTracker } from "@/lib/roster-tracker";
 import { InviteMemberDialog, NewOrganizationDialog } from "./security-dialogs";
 
 type Org = Awaited<
@@ -56,26 +57,39 @@ export function OrganizationCard({
   const [loadingMembers, setLoadingMembers] = useState(false);
   const [orgError, setOrgError] = useState<SignetError | null>(null);
   const [membersError, setMembersError] = useState<SignetError | null>(null);
-  // Only the newest member request may write state, so a slow response for an
-  // organization the user already left cannot overwrite the current roster.
-  const membersRequest = useRef(0);
+  // A member-list response may update the card only while its organization is
+  // still the selected one; roster-tracker.ts holds the rule.
+  const [roster] = useState(createRosterTracker);
 
-  const loadMembers = useCallback(async (orgId: string) => {
-    const request = ++membersRequest.current;
-    setLoadingMembers(true);
-    setMembersError(null);
-    try {
-      const res = await signetClient.listOrganizationMembers(orgId);
-      if (request === membersRequest.current) setMembers(res.members ?? []);
-    } catch (error) {
-      if (request === membersRequest.current) {
-        setMembers([]);
-        setMembersError(describeSignetError(error));
+  const loadMembers = useCallback(
+    async (orgId: string) => {
+      const request = roster.begin(orgId);
+      if (!request) return;
+      setLoadingMembers(true);
+      setMembersError(null);
+      try {
+        const res = await signetClient.listOrganizationMembers(orgId);
+        if (roster.isCurrent(request)) setMembers(res.members ?? []);
+      } catch (error) {
+        if (roster.isCurrent(request)) {
+          setMembers([]);
+          setMembersError(describeSignetError(error));
+        }
+      } finally {
+        if (roster.isCurrent(request)) setLoadingMembers(false);
       }
-    } finally {
-      if (request === membersRequest.current) setLoadingMembers(false);
-    }
-  }, []);
+    },
+    [roster],
+  );
+
+  // For when no organization is selected: clears the roster and retires any
+  // request still in flight.
+  const resetRoster = useCallback(() => {
+    roster.select(null);
+    setMembers([]);
+    setMembersError(null);
+    setLoadingMembers(false);
+  }, [roster]);
 
   const loadOrganizations = useCallback(
     async (preferOrgId?: string) => {
@@ -101,20 +115,21 @@ export function OrganizationCard({
 
         setSelectedOrgId(nextId);
         if (nextId) {
+          roster.select(nextId);
           await loadMembers(nextId);
         } else {
-          setMembers([]);
+          resetRoster();
         }
       } catch (error) {
         setOrgs([]);
         setSelectedOrgId(null);
-        setMembers([]);
+        resetRoster();
         setOrgError(describeSignetError(error));
       } finally {
         setLoadingOrgs(false);
       }
     },
-    [loadMembers],
+    [loadMembers, resetRoster, roster],
   );
 
   useEffect(() => {
@@ -123,16 +138,17 @@ export function OrganizationCard({
 
   async function selectOrg(org: Org) {
     setSelectedOrgId(org.id);
+    roster.select(org.id);
     // The roster is keyed by organization_id in the query, not by the
     // active-organization cookie, so start it now: waiting for the POST below
     // would show the previous organization's members under the new name.
-    const roster = loadMembers(org.id);
+    const rosterLoad = loadMembers(org.id);
     try {
       await signetClient.setActiveOrganization({ organization_id: org.id });
     } catch {
       // Non-fatal if active-org endpoint is gated; still load members for view.
     }
-    await roster;
+    await rosterLoad;
   }
 
   const selectedOrg = orgs.find((o) => o.id === selectedOrgId) ?? null;
@@ -167,7 +183,7 @@ export function OrganizationCard({
                 ))}
               </DropdownMenuContent>
             </DropdownMenu>
-          ) : orgError ? null : (
+          ) : loadingOrgs || orgError ? null : (
             <span className="text-xs text-muted-foreground">Personal</span>
           )}
         </div>
