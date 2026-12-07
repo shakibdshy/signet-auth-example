@@ -43,10 +43,18 @@ import {
 
 export default function AccountPage() {
   const router = useRouter();
-  const { status, user, signOut } = useSession();
+  const { status, user, signOut, refresh } = useSession();
   const [sessions, setSessions] = useState<SessionRow[]>([]);
   const [lastMethod, setLastMethod] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  // A failed sign-out can follow a successful revoke (the toast already said so),
+  // leaving the provider's state ahead of the server. Re-read the session: a dead
+  // one demotes the provider to anonymous — the effect below then returns to
+  // sign-in — while a live one keeps the page signed in.
+  async function reconcileSession() {
+    await refresh().catch(() => undefined);
+  }
 
   useEffect(() => {
     if (status === "anonymous") {
@@ -83,6 +91,7 @@ export default function AccountPage() {
       router.push("/");
     } catch (error) {
       toast.error(describeSignetError(error).message);
+      await reconcileSession();
       setBusy(false);
     }
   }
@@ -96,6 +105,7 @@ export default function AccountPage() {
       router.push("/");
     } catch (error) {
       toast.error(describeSignetError(error).message);
+      await reconcileSession();
       setBusy(false);
     }
   }
@@ -227,7 +237,10 @@ export default function AccountPage() {
             onClick={() => {
               void revokeThenSignOut(signOut)
                 .then(() => router.push("/"))
-                .catch((error) => toast.error(describeSignetError(error).message));
+                .catch(async (error) => {
+                  toast.error(describeSignetError(error).message);
+                  await reconcileSession();
+                });
             }}
           >
             <LogOut className="size-3.5" aria-hidden="true" />
