@@ -54,6 +54,14 @@ for why the example pivoted from an API showcase to user flows.
 it in your local environment to point the app at a different Signet deployment. Run
 `bun run env:generate` after editing the schema.
 
+The backend must run Signet **`v1.0.0-beta.4` or newer**. The organization endpoints speak the
+snake_case contract (`organizations`, `organization.id`, `organization_id`); an older deployment
+still answers with the Go-cased keys, so the organization card stays empty.
+
+Signet serves organization data only to a session opened within its freshness window (5 minutes
+by default). After that the organization card asks you to sign in again, and a new sign-in
+restores it.
+
 ## Scripts
 
 - `bun run dev` — start the frontend
