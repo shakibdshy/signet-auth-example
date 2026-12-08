@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "@shakibdshy/signet-auth-react";
@@ -35,14 +35,56 @@ import {
   SessionsCard,
   type SessionRow,
 } from "@/components/account/sessions-card";
-import { describeSignetError, signetClient } from "@/lib/signet-client";
+import {
+  describeSignetError,
+  revokeThenSignOut,
+  signetClient,
+} from "@/lib/signet-client";
 
 export default function AccountPage() {
   const router = useRouter();
-  const { status, user, signOut } = useSession();
+  const { status, user, signOut, refresh } = useSession();
   const [sessions, setSessions] = useState<SessionRow[]>([]);
   const [lastMethod, setLastMethod] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [awaitingSignOut, setAwaitingSignOut] = useState(false);
+  // Ref, not state: it has to block a second click inside the same render pass.
+  const signingOut = useRef(false);
+
+  // A failed sign-out can follow a successful revoke (the toast already said so),
+  // leaving the provider's state ahead of the server. The provider demotes to
+  // anonymous on any /me failure — a network error included — so probe first and
+  // only reconcile on a definite answer: 401 means the session is gone on the
+  // server, and refresh() makes the provider agree (the effect below then
+  // returns to sign-in). A live session needs no change, and an unknown state
+  // (e.g. the backend unreachable) leaves the page as it is.
+  async function reconcileSession() {
+    try {
+      await signetClient.me();
+    } catch (error) {
+      if (describeSignetError(error).code !== "unauthorized") return;
+      await refresh().catch(() => undefined);
+    }
+  }
+
+  // One sign-out at a time, through the whole reconciliation: a second click
+  // finishing before the first refresh() does could let that refresh() put a
+  // revoked session back on screen as authenticated.
+  async function handleSignOut() {
+    if (signingOut.current) return;
+    signingOut.current = true;
+    setAwaitingSignOut(true);
+    try {
+      await revokeThenSignOut(signOut);
+      router.push("/");
+    } catch (error) {
+      toast.error(describeSignetError(error).message);
+      await reconcileSession();
+    } finally {
+      signingOut.current = false;
+      setAwaitingSignOut(false);
+    }
+  }
 
   useEffect(() => {
     if (status === "anonymous") {
@@ -79,6 +121,7 @@ export default function AccountPage() {
       router.push("/");
     } catch (error) {
       toast.error(describeSignetError(error).message);
+      await reconcileSession();
       setBusy(false);
     }
   }
@@ -92,6 +135,7 @@ export default function AccountPage() {
       router.push("/");
     } catch (error) {
       toast.error(describeSignetError(error).message);
+      await reconcileSession();
       setBusy(false);
     }
   }
@@ -220,8 +264,9 @@ export default function AccountPage() {
           <Button
             variant="outline"
             size="sm"
+            disabled={awaitingSignOut}
             onClick={() => {
-              void signOut().then(() => router.push("/"));
+              void handleSignOut();
             }}
           >
             <LogOut className="size-3.5" aria-hidden="true" />

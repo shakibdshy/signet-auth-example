@@ -23,3 +23,25 @@ export function describeSignetError(error: unknown): SignetError {
 export function isStaleSession(error: SignetError): boolean {
   return error.code === "session_not_fresh";
 }
+
+/**
+ * Ends the current session on the server, then in the browser.
+ *
+ * `signOut()` alone does not revoke. Signet's `POST /signout` only revokes when the
+ * request names a session token, and the React wrapper always sends an empty one, so
+ * the cookie is cleared while the Session stays valid. `DELETE /session` revokes the
+ * caller's session, so it has to run first. Drop this and call `signOut()` directly
+ * once Signet's sign-out falls back to the cookie's token.
+ */
+export async function revokeThenSignOut(
+  signOut: () => Promise<unknown>,
+  revoke: () => Promise<unknown> = () => signetClient.revokeSession(),
+): Promise<void> {
+  try {
+    await revoke();
+  } catch (error) {
+    // `unauthorized` means the server already ended this session, so none is left to revoke.
+    if (describeSignetError(error).code !== "unauthorized") throw error;
+  }
+  await signOut();
+}
